@@ -30,3 +30,10 @@
 .model3-history .chart{max-width:100%}
 @media(max-width:1250px){.status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cow-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:760px){.status-grid,.cow-grid{grid-template-columns:1fr}.model3-history{grid-column:auto}}
+
+
+/* Behavior history range controls */
+.history-controls{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.history-range{min-width:190px;background:#091321;color:#e7edf7;border:1px solid rgba(148,163,184,.22);border-radius:10px;padding:10px 12px}
+.history-caption{font-size:.72rem;color:#8195ad;margin:10px 0 0;line-height:1.45}
+@media(max-width:760px){.history-range{width:100%}}
