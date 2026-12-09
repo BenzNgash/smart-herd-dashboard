@@ -343,6 +343,10 @@ export default function App() {
   const [selectedCow, setSelectedCow] =
     useState('')
 
+  // Behavior history can be viewed over multiple time windows.
+  const [historyRange, setHistoryRange] =
+    useState('24h')
+
   const [history, setHistory] =
     useState([])
 
@@ -591,19 +595,44 @@ export default function App() {
   // ==========================================================
 
   const fetchHistory =
-    async (cow) => {
+    async (cow, range = historyRange) => {
 
       if (!cow) {
         return
       }
 
+      const behaviorSince =
+        range === 'all'
+          ? null
+          : new Date(
+              Date.now() -
+              (range === '7d' ? 7 : 1) * 24 * 3600 * 1000
+            ).toISOString()
 
-      const since =
+      const predictionSince =
         new Date(
           Date.now() -
           24 * 3600 * 1000
         ).toISOString()
 
+      const behaviorQuery = supabase
+        .from('behavior_15min')
+        .select(`
+          ts,
+          walking_prop,
+          grazing_prop,
+          resting_prop,
+          other_prop,
+          activity_intensity,
+          data_quality
+        `)
+        .eq('cow_id', cow)
+        .order('ts', { ascending: true })
+        .limit(1000)
+
+      if (behaviorSince) {
+        behaviorQuery.gte('ts', behaviorSince)
+      }
 
       const [
         h,
@@ -612,37 +641,7 @@ export default function App() {
       ] =
         await Promise.all([
 
-
-          supabase
-            .from(
-              'behavior_15min'
-            )
-            .select(
-              `
-              ts,
-              walking_prop,
-              grazing_prop,
-              resting_prop,
-              other_prop,
-              activity_intensity,
-              data_quality
-              `
-            )
-            .eq(
-              'cow_id',
-              cow
-            )
-            .gte(
-              'ts',
-              since
-            )
-            .order(
-              'ts',
-              {
-                ascending: true
-              }
-            )
-            .limit(200),
+          behaviorQuery,
 
 
           // History remains ordered by the scientific/data
@@ -666,7 +665,7 @@ export default function App() {
             )
             .gte(
               'ts',
-              since
+              predictionSince
             )
             .order(
               'ts',
@@ -731,21 +730,27 @@ export default function App() {
               ...r,
 
               time:
-                fmtTime(
-                  r.ts
-                ),
+                range === '24h'
+                  ? fmtTime(r.ts)
+                  : new Intl.DateTimeFormat('en-KE', {
+                      timeZone: 'Africa/Nairobi',
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    }).format(new Date(r.ts)),
 
               walk:
-                +r.walking_prop *
-                100,
+                Number(r.walking_prop || 0) * 100,
 
               graz:
-                +r.grazing_prop *
-                100,
+                Number(r.grazing_prop || 0) * 100,
 
               rest:
-                +r.resting_prop *
-                100
+                Number(r.resting_prop || 0) * 100,
+
+              other:
+                Number(r.other_prop || 0) * 100
 
             }))
         )
@@ -823,7 +828,8 @@ export default function App() {
           fetchAll()
 
           fetchHistory(
-            selectedCow
+            selectedCow,
+            historyRange
           )
 
         },
@@ -982,7 +988,8 @@ export default function App() {
     },
     [
       session,
-      selectedCow
+      selectedCow,
+      historyRange
     ]
   )
 
@@ -1007,7 +1014,8 @@ export default function App() {
     },
     [
       session,
-      selectedCow
+      selectedCow,
+      historyRange
     ]
   )
 
@@ -1091,14 +1099,23 @@ export default function App() {
 
   const model1Ok =
     ageMin(
-      newest5?.ts
+      current5?.ts
     ) <= 12
-
 
   const aggOk =
     ageMin(
-      newest15?.ts
+      current15?.ts
     ) <= 30
+
+  const model1Status =
+    current5?.ts
+      ? (model1Ok ? 'LIVE' : 'HISTORICAL')
+      : 'NO DATA'
+
+  const aggregationStatus =
+    current15?.ts
+      ? (aggOk ? 'LIVE' : 'HISTORICAL')
+      : 'NO DATA'
 
 
   // IMPORTANT:
@@ -1191,7 +1208,8 @@ export default function App() {
               fetchAll()
               fetchHealth()
               fetchHistory(
-                selectedCow
+                selectedCow,
+                historyRange
               )
 
             }}
@@ -1286,20 +1304,16 @@ export default function App() {
 
               label="Model 1 stream"
 
-              status={
-                model1Ok
-                  ? 'LIVE'
-                  : 'STALE'
-              }
+              status={model1Status}
 
               ok={
                 model1Ok
               }
 
               detail={
-                newest5
-                  ? `Latest 5-min summary ${fmt(newest5.ts)}`
-                  : 'No behavior_5min data'
+                current5
+                  ? `Selected animal · ${fmt(current5.ts)}`
+                  : 'No behavior_5min data for this animal'
               }
 
             />
@@ -1311,20 +1325,16 @@ export default function App() {
 
               label="15-min aggregation"
 
-              status={
-                aggOk
-                  ? 'LIVE'
-                  : 'STALE'
-              }
+              status={aggregationStatus}
 
               ok={
                 aggOk
               }
 
               detail={
-                newest15
-                  ? `Latest aggregate ${fmt(newest15.ts)}`
-                  : 'No behavior_15min data'
+                current15
+                  ? `Selected animal · ${fmt(current15.ts)}`
+                  : 'No behavior_15min data for this animal'
               }
 
             />
@@ -1954,13 +1964,35 @@ export default function App() {
 
           <article className="panel">
 
-            <p className="eyebrow">
-              LAST 24 HOURS
-            </p>
+            <div className="history-controls">
+              <div>
+                <p className="eyebrow">
+                  {historyRange === '24h'
+                    ? 'LAST 24 HOURS'
+                    : historyRange === '7d'
+                      ? 'LAST 7 DAYS'
+                      : 'ALL AVAILABLE HISTORY'}
+                </p>
+                <h3>Behavior history</h3>
+              </div>
 
-            <h3>
-              Behavior history
-            </h3>
+              <select
+                className="history-range"
+                aria-label="Behavior history time range"
+                value={historyRange}
+                onChange={(e) => setHistoryRange(e.target.value)}
+              >
+                <option value="24h">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+                <option value="all">All available history</option>
+              </select>
+            </div>
+
+            <p className="history-caption">
+              {history.length
+                ? `${history.length} readings · ${fmt(history[0].ts)} to ${fmt(history[history.length - 1].ts)} · timestamps shown in Nairobi time`
+                : 'No behavior readings in this period. Try a longer history range.'}
+            </p>
 
 
             <div className="chart">
@@ -2036,6 +2068,14 @@ export default function App() {
 
                     strokeWidth={2}
 
+                  />
+
+                  <Line
+                    dataKey="other"
+                    name="Other"
+                    stroke="#fbbf24"
+                    dot={false}
+                    strokeWidth={2}
                   />
 
                 </LineChart>
